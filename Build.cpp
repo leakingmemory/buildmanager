@@ -1670,6 +1670,26 @@ void Build::ReBootstrap() {
         std::cerr << "Error: Check tmp,dev,sys,proc directories in bootstrap\n";
         return;
     }
+    // Fetch on the host before entering the chroot, it has no CA bundle until ca-certs is rebuilt
+    {
+        path hostDistfiles = ports->GetRoot() / "distfiles";
+        path chrootDistfiles = builddir / ports->GetRoot().relative_path() / "distfiles";
+        bool copyToChroot = exists(chrootDistfiles) && is_directory(chrootDistfiles) &&
+                            (!exists(hostDistfiles) || !equivalent(hostDistfiles, chrootDistfiles));
+        for (auto &build : bootstrapRebuilds) {
+            std::get<1>(build).Fetch();
+            if (!copyToChroot) {
+                continue;
+            }
+            for (const auto &distfile : std::get<1>(build).GetDistfiles()) {
+                path target = chrootDistfiles / distfile.GetName();
+                if (!exists(target)) {
+                    std::cout << "Copying " << distfile.GetName() << " into bootstrap\n";
+                    copy_file(hostDistfiles / distfile.GetName(), target);
+                }
+            }
+        }
+    }
     Mount tmpmount("none", tmpdir, "tmpfs", 0, nullptr);
     Mount devmount("/dev", devdir, "", MS_BIND, nullptr);
     Mount sysmount("/sys", sysdir, "", MS_BIND, nullptr);
