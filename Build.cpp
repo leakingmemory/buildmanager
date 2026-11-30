@@ -1734,6 +1734,7 @@ void Build::ReBootstrap() {
         return 0;
     }};
     rebootstrap.Require();
+    create_directory(workdir / "built");
 }
 
 void Build::Make() {
