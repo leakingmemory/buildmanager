@@ -22,6 +22,7 @@
 #include <sstream>
 extern "C" {
 #include <unistd.h>
+#include <sys/utsname.h>
 }
 #include <algorithm>
 #include <exception>
@@ -834,6 +835,13 @@ void Build::ReplaceVars(const std::vector<std::string> &flags, std::string &str)
             workdirStr = workdir;
         }
         return workdirStr;
+    });
+    ::ReplaceVars(str, "{ARCH}", [] () {
+        struct utsname name{};
+        if (uname(&name) != 0) {
+            throw BuildException("uname failed");
+        }
+        return std::string{name.machine};
     });
     ::ReplaceVars(str, "{STATIC_ZLIB}", [] () {
         return FindLib("libz.a").Find();
