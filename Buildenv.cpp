@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 
 /*
  * Clang looks for the GCC installation (crtbegin*.o, libgcc) under --sysroot unless it is
@@ -41,6 +42,35 @@ static std::string HostGccInstallDir(const std::string &cc) {
         return {};
     }
     return libgcc.parent_path().string();
+}
+
+/*
+ * Libtool drops compiler flags it doesn't know from link commands, --gcc-install-dir included,
+ * but passes response files through. Put the flag in a response file next to the sysroot.
+ */
+static std::string GccInstallDirFlag(const std::string &sysroot, const std::string &gccInstallDir) {
+    std::string flag{"--gcc-install-dir="};
+    flag.append(gccInstallDir);
+    std::filesystem::path sysrootPath{sysroot};
+    if (!sysrootPath.has_filename()) {
+        sysrootPath = sysrootPath.parent_path();
+    }
+    std::filesystem::path rsp = sysrootPath.parent_path() / (sysrootPath.filename().string() + "-gcc-install-dir.rsp");
+    {
+        std::ofstream out{rsp, std::ios::out | std::ios::trunc};
+        out << flag << "\n";
+        out.close();
+        if (!out) {
+            std::string result{" "};
+            result.append(flag);
+            result.append(" ");
+            return result;
+        }
+    }
+    std::string result{" @"};
+    result.append(rsp.string());
+    result.append(" ");
+    return result;
 }
 
 Buildenv::Buildenv(const Sysconfig &sysconfig, const std::string &cflags, const std::string &cxxflags, const std::string &ldflags, const std::string &sysrootCxxflags, const std::string &sysrootLdflags, const std::string &nosysrootLdflags, const std::string &nobootstrapLdflags, bool requiresClang, bool bootstrappingBuild) : cflags(cflags), cxxflags(cxxflags), ldflags(ldflags), sysrootCxxflags(sysrootCxxflags), sysrootLdflags(sysrootLdflags), nosysrootLdflags(nosysrootLdflags), nobootstrapLdflags(nobootstrapLdflags), sysroot(), cc(), cxx(), requiresClang(requiresClang), bootstrappingBuild(bootstrappingBuild) {
@@ -145,9 +175,7 @@ void Buildenv::FilterEnv(std::map<std::string,std::string> &env) {
         std::string gccInstallDir = HostGccInstallDir(cc);
         std::string gccInstallDirFlag{};
         if (!gccInstallDir.empty()) {
-            gccInstallDirFlag = " --gcc-install-dir=";
-            gccInstallDirFlag.append(gccInstallDir);
-            gccInstallDirFlag.append(" ");
+            gccInstallDirFlag = GccInstallDirFlag(bootstrap_sysroot->second, gccInstallDir);
             musl_cflags.append(gccInstallDirFlag);
         }
         auto musl_cxxflags = musl_cflags;
