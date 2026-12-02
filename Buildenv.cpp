@@ -6,6 +6,42 @@
 #include "Sysconfig.h"
 #include <cctype>
 #include <algorithm>
+#include <cstdio>
+#include <filesystem>
+
+/*
+ * Clang looks for the GCC installation (crtbegin*.o, libgcc) under --sysroot unless it is
+ * configured with an absolute --gcc-install-dir, as on Gentoo. Ask the compiler where its
+ * libgcc lives without a sysroot so that sysroot builds use the host's GCC runtime everywhere.
+ */
+static std::string HostGccInstallDir(const std::string &cc) {
+    if (cc.find("clang") == std::string::npos || cc.find_first_of("'\"\\$`;|&<>") != std::string::npos) {
+        return {};
+    }
+    std::string cmd{cc};
+    cmd.append(" -print-libgcc-file-name 2>/dev/null");
+    FILE *p = popen(cmd.c_str(), "r");
+    if (p == nullptr) {
+        return {};
+    }
+    std::string output{};
+    char buf[512];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), p)) > 0) {
+        output.append(buf, n);
+    }
+    if (pclose(p) != 0) {
+        return {};
+    }
+    while (!output.empty() && std::isspace(static_cast<unsigned char>(output.back()))) {
+        output.pop_back();
+    }
+    std::filesystem::path libgcc{output};
+    if (libgcc.filename() != "libgcc.a" || !std::filesystem::exists(libgcc)) {
+        return {};
+    }
+    return libgcc.parent_path().string();
+}
 
 Buildenv::Buildenv(const Sysconfig &sysconfig, const std::string &cflags, const std::string &cxxflags, const std::string &ldflags, const std::string &sysrootCxxflags, const std::string &sysrootLdflags, const std::string &nosysrootLdflags, const std::string &nobootstrapLdflags, bool requiresClang, bool bootstrappingBuild) : cflags(cflags), cxxflags(cxxflags), ldflags(ldflags), sysrootCxxflags(sysrootCxxflags), sysrootLdflags(sysrootLdflags), nosysrootLdflags(nosysrootLdflags), nobootstrapLdflags(nobootstrapLdflags), sysroot(), cc(), cxx(), requiresClang(requiresClang), bootstrappingBuild(bootstrappingBuild) {
     sysconfig.AppendCflags(this->cflags);
@@ -106,6 +142,14 @@ void Buildenv::FilterEnv(std::map<std::string,std::string> &env) {
         musl_cflags.append(bootstrap_sysroot->second);
         musl_cflags.append(" -static-libgcc ");
 //        musl_cflags.append(" --rtlib=compiler-rt ");
+        std::string gccInstallDir = HostGccInstallDir(cc);
+        std::string gccInstallDirFlag{};
+        if (!gccInstallDir.empty()) {
+            gccInstallDirFlag = " --gcc-install-dir=";
+            gccInstallDirFlag.append(gccInstallDir);
+            gccInstallDirFlag.append(" ");
+            musl_cflags.append(gccInstallDirFlag);
+        }
         auto musl_cxxflags = musl_cflags;
         musl_cxxflags.append(" -isystem ");
         musl_cxxflags.append(bootstrap_sysroot->second);
@@ -133,6 +177,7 @@ void Buildenv::FilterEnv(std::map<std::string,std::string> &env) {
         musl_ldflags.append(" -Wl,--dynamic-linker=");
         musl_ldflags.append(musl);
         musl_ldflags.append(" -static-libgcc ");
+        musl_ldflags.append(gccInstallDirFlag);
         //musl_ldflags.append(" --rtlib=compiler-rt ");
         musl_ldflags.append(ldflags);
         ldflags = musl_ldflags;
